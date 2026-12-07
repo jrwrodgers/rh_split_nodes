@@ -36,7 +36,8 @@ mklink /D "%USERPROFILE%\RH-data\plugins\rh_split_nodes" "<this repo>\custom_plu
 1. Connect the split board and **leave its port out of `SERIAL_PORTS`**; otherwise
    RotorHazard opens it as extra seats. The plugin refuses a port that is listed there.
 2. In **Settings > Split Nodes**, enter the Split 1 port (and Split 2 if used) and its
-   split number, then restart the server.
+   split number. Changes apply without a restart; a port changed during a race is
+   switched when the race ends.
 3. Check the status line: port connected, and each node's seat, frequency and RSSI.
 4. Press **Sync now** to copy the seats' frequencies and levels to the split nodes.
 

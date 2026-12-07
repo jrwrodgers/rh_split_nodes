@@ -9,6 +9,7 @@ import logging
 from time import monotonic
 
 import gevent
+import gevent.lock
 from eventmanager import Evt
 from RHUI import UIField, UIFieldType
 from RHInterface import RHInterface
@@ -39,6 +40,7 @@ class SplitPort:
         self.port = port
         self.split_id = split_id
         self.intf = None
+        self.opening = True
         self.passes = 0
 
     @property
@@ -46,28 +48,82 @@ class SplitPort:
         return bool(self.intf and self.intf.nodes and
                     not getattr(self.intf.nodes[0].serial, 'rh_reopen_pending', False))
 
+    def close(self):
+        '''Stops polling and closes the port (not reopened).'''
+        intf, self.intf = self.intf, None
+        if intf:
+            intf.stop()
+            for ser in set(n.serial for n in intf.nodes):
+                ser.rh_removed = True
+                try:
+                    ser.close()
+                except Exception as ex:
+                    logger.warning('Error closing split port %s: %s', self.port, ex)
+
 
 class SplitNodes:
     '''Opens the split ports, mirrors seat settings to them and handles their passes.'''
 
     def __init__(self, rhapi):
         self._rhapi = rhapi
-        self.ports = []
+        self.ports = {}  # slot -> SplitPort
+        self._pending = set()  # slots whose port changed during a race
+        self._lock = gevent.lock.Semaphore()  # one slot (re)configured at a time
+        self._started = False
 
     def startup(self, _args=None):
-        main_ports = self._rhapi.config.get_item('GENERAL', 'SERIAL_PORTS') or []
+        self._started = True
         for slot in SLOTS:
+            gevent.spawn(self._configure, slot)
+        gevent.spawn(self._status_loop)
+
+    def on_config_set(self, args):
+        '''Applies a changed port or split number without a server restart.'''
+        key = args.get('key', '')
+        if args.get('section') != SECTION or not self._started or key[-1:] not in [str(s) for s in SLOTS]:
+            return
+        slot = int(key[-1])
+        if key.startswith('split'):
+            if slot in self.ports:
+                self.ports[slot].split_id = self._split_id(slot)
+                logger.info('Split %s now records as split id %s', slot, self.ports[slot].split_id)
+        elif key.startswith('port'):
+            if self._race_active():
+                self._pending.add(slot)
+                logger.info('Split %s port change will apply when the race ends', slot)
+            else:
+                gevent.spawn(self._configure, slot)
+
+    def _race_active(self):
+        return self._rhapi.race.status in (1, 3)  # RACING, STAGING
+
+    def _split_id(self, slot):
+        return self._rhapi.config.get_item(SECTION, f'split{slot}', as_int=True) or slot
+
+    def _configure(self, slot):
+        '''Closes the slot's current port, if any, and opens the configured one.'''
+        with self._lock:
+            self._pending.discard(slot)
+            old = self.ports.pop(slot, None)
             port = (self._rhapi.config.get_item(SECTION, f'port{slot}') or '').strip()
+            if old and old.port == port and old.intf:
+                self.ports[slot] = old  # unchanged and open
+                return
+            if old:
+                old.close()
+                logger.info('Split %s closed %s', slot, old.port)
             if not port:
-                continue
+                return
+            main_ports = self._rhapi.config.get_item('GENERAL', 'SERIAL_PORTS') or []
             if port in main_ports:
                 logger.error('Split %s port %s is also in SERIAL_PORTS; not opened as a split port', slot, port)
-                continue
-            split_id = self._rhapi.config.get_item(SECTION, f'split{slot}', as_int=True) or slot
-            self.ports.append(SplitPort(slot, port, split_id))
-        for split_port in self.ports:
-            gevent.spawn(self._open, split_port)
-        gevent.spawn(self._status_loop)
+                return
+            if any(p.port == port for p in self.ports.values()):
+                logger.error('Split %s port %s is already used by the other split', slot, port)
+                return
+            split_port = SplitPort(slot, port, self._split_id(slot))
+            self.ports[slot] = split_port
+            self._open(split_port)
 
     def _open(self, split_port):
         '''Opens one split port; only this port is probed (no config, no I2C helper).'''
@@ -76,6 +132,8 @@ class SplitNodes:
         except Exception:
             logger.exception('Unable to open split %s port %s', split_port.slot, split_port.port)
             return
+        finally:
+            split_port.opening = False
         if not intf.nodes:
             logger.warning('No nodes found on split %s port %s', split_port.slot, split_port.port)
             return
@@ -96,7 +154,7 @@ class SplitNodes:
 
     def mirror(self, _args=None):
         '''Copies seat N's frequency and enter/exit-at levels to node N of each split port.'''
-        for split_port in self.ports:
+        for split_port in list(self.ports.values()):
             if split_port.intf:
                 self._mirror_port(split_port)
 
@@ -121,9 +179,12 @@ class SplitNodes:
             return
         if status == BaseHardwareInterface.RACE_STATUS_STAGING:
             self.mirror()
-        for split_port in self.ports:
+        for split_port in list(self.ports.values()):
             if split_port.intf:
                 split_port.intf.set_race_status(status)
+        if status in (BaseHardwareInterface.RACE_STATUS_DONE, BaseHardwareInterface.RACE_STATUS_READY):
+            for slot in sorted(self._pending):
+                gevent.spawn(self._configure, slot)
 
     def _on_pass(self, split_port, node, timestamp):
         split_port.passes += 1
@@ -138,11 +199,15 @@ class SplitNodes:
             gevent.sleep(STATUS_INTERVAL_SECS)
             try:
                 for slot in SLOTS:
-                    split_port = next((p for p in self.ports if p.slot == slot), None)
-                    if split_port is None:
+                    split_port = self.ports.get(slot)
+                    if slot in self._pending:
+                        text = 'port change applies when the race ends'
+                    elif split_port is None:
                         text = 'not configured'
+                    elif split_port.opening:
+                        text = f'{split_port.port}: opening'
                     elif split_port.intf is None:
-                        text = f'{split_port.port}: not open'
+                        text = f'{split_port.port}: not open (no nodes answered)'
                     else:
                         nodes = ', '.join(f'{n.index + 1}:{n.frequency}/{n.current_rssi}'
                                           for n in split_port.intf.nodes)
@@ -153,12 +218,8 @@ class SplitNodes:
                 logger.exception('Split nodes status update failed')
 
     def shutdown(self, _args=None):
-        for split_port in self.ports:
-            if split_port.intf:
-                split_port.intf.stop()
-                for ser in set(n.serial for n in split_port.intf.nodes):
-                    ser.rh_removed = True
-                    ser.close()
+        for split_port in list(self.ports.values()):
+            split_port.close()
 
 
 def initialize(rhapi):
@@ -169,15 +230,16 @@ def initialize(rhapi):
     for slot in SLOTS:
         rhapi.fields.register_option(UIField(
             f'port{slot}', f'Split {slot} port', UIFieldType.TEXT, value='',
-            desc='Serial port or socket://host:port; leave out of SERIAL_PORTS',
-            persistent_section=SECTION, persistent_restart=True), PANEL)
+            desc='Serial port or socket://host:port; leave out of SERIAL_PORTS. Applied without a restart',
+            persistent_section=SECTION), PANEL)
         rhapi.fields.register_option(UIField(
             f'split{slot}', f'Split {slot} number', UIFieldType.BASIC_INT, value=str(slot),
-            persistent_section=SECTION, persistent_restart=True), PANEL)
+            persistent_section=SECTION), PANEL)
         rhapi.fields.register_option(UIField(
             f'status{slot}', f'Split {slot} status', UIFieldType.STATUS, value='starting'), PANEL)
     rhapi.ui.register_quickbutton(PANEL, 'split_nodes_sync', 'Sync now', plugin.mirror, requires_auth=True)
     rhapi.events.on(Evt.STARTUP, plugin.startup)
     rhapi.events.on(Evt.SHUTDOWN, plugin.shutdown)
+    rhapi.events.on(Evt.CONFIG_SET, plugin.on_config_set, name='split_nodes_config')
     for evt in RACE_STATUS_FOR_EVENT:
         rhapi.events.on(evt, plugin.on_race_event, name=f'split_nodes_{evt}')
