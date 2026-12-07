@@ -76,4 +76,4 @@ Each board prints its poll rate per node every 5 seconds.
 
 ## License
 
-MIT
+[MIT](LICENSE)
