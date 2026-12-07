@@ -2,8 +2,7 @@
 
 Opens up to two extra serial ports (USB or socket://) whose nodes are not seats: the
 Nth node on a port mirrors seat N's frequency and enter/exit-at levels, and its gate
-passes are reported as split passes. This prototype only logs the passes; recording
-them needs the planned rhapi.race.split_add().
+passes are recorded as split times with rhapi.race.split_add().
 '''
 import logging
 import os
@@ -40,10 +39,10 @@ RACE_STATUS_FOR_EVENT = {
 class SplitPort:
     '''One split port: its interface, split number and pass log.'''
 
-    def __init__(self, slot, port, split_id):
+    def __init__(self, slot, port, split_number):
         self.slot = slot
         self.port = port
-        self.split_id = split_id
+        self.split_number = split_number  # 1 for the first split gate (split_id 0)
         self.intf = None
         self.opening = True
         self.passes = 0
@@ -91,8 +90,8 @@ class SplitNodes:
         slot = int(key[-1])
         if key.startswith('split'):
             if slot in self.ports:
-                self.ports[slot].split_id = self._split_id(slot)
-                logger.info('Split %s now records as split id %s', slot, self.ports[slot].split_id)
+                self.ports[slot].split_number = self._split_number(slot)
+                logger.info('Split %s now records as split number %s', slot, self.ports[slot].split_number)
         elif key.startswith('port'):
             if self._race_active():
                 self._pending.add(slot)
@@ -103,7 +102,7 @@ class SplitNodes:
     def _race_active(self):
         return self._rhapi.race.status in (1, 3)  # RACING, STAGING
 
-    def _split_id(self, slot):
+    def _split_number(self, slot):
         return self._rhapi.config.get_item(SECTION, f'split{slot}', as_int=True) or slot
 
     def _configure(self, slot):
@@ -127,7 +126,7 @@ class SplitNodes:
             if any(p.port == port for p in self.ports.values()):
                 logger.error('Split %s port %s is already used by the other split', slot, port)
                 return
-            split_port = SplitPort(slot, port, self._split_id(slot))
+            split_port = SplitPort(slot, port, self._split_number(slot))
             self.ports[slot] = split_port
             self._open(split_port)
 
@@ -150,8 +149,8 @@ class SplitNodes:
         split_port.intf = intf
         self._mirror_port(split_port)
         intf.start()
-        logger.info('Split %s (split id %s) opened on %s with %s nodes',
-                    split_port.slot, split_port.split_id, split_port.port, len(intf.nodes))
+        logger.info('Split %s (split number %s) opened on %s with %s nodes',
+                    split_port.slot, split_port.split_number, split_port.port, len(intf.nodes))
 
     def _current_race_status(self):
         status = self._rhapi.race.status
@@ -193,12 +192,12 @@ class SplitNodes:
                 gevent.spawn(self._configure, slot)
 
     def _on_pass(self, split_port, node, timestamp):
+        '''Records a split node's gate pass as a split of its seat (ignored by the server outside a race,
+           for a seat with no pilot, or out of order).'''
         split_port.passes += 1
-        race = self._rhapi.race
-        race_ms = (timestamp - race.start_time_internal) * 1000 if race.start_time_internal else None
-        logger.info('Split pass: split %s (id %s), seat %s, freq %s, age %.3fs, race time %s ms, race status %s',
-                    split_port.slot, split_port.split_id, node.index + 1, node.frequency,
-                    monotonic() - timestamp, None if race_ms is None else round(race_ms), race.status)
+        split = self._rhapi.race.split_add(node.index, split_port.split_number - 1, timestamp)
+        logger.debug('Split %s pass on seat %s, %.3fs old: %s', split_port.slot, node.index + 1,
+                     monotonic() - timestamp, 'recorded' if split else 'ignored')
 
     def _status_loop(self):
         while True:

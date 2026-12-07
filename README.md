@@ -5,9 +5,9 @@ timing nodes, on their own serial link, placed at a split gate. The main nodes k
 timing laps at the start/finish gate; the split nodes mirror the seats and record
 **split times**, without a secondary timer.
 
-> **Status: prototype.** The plugin opens the split ports, mirrors seat settings and
-> receives split passes, but only **logs** them. Recording the splits needs a planned
-> RHAPI method (`rhapi.race.split_add`) that is not yet in RotorHazard.
+> **Status: prototype.** Split passes are recorded as split times, shown under each lap
+> on the Run page and saved with the race. This needs `rhapi.race.split_add` (RHAPI 1.14),
+> which is on the `split-serial-nodes` branch of RotorHazard and not yet released.
 
 ## How it works
 
@@ -42,7 +42,10 @@ mklink /D "%USERPROFILE%\RH-data\plugins\rh_split_nodes" "<this repo>\custom_plu
    node with its EnterAt/ExitAt lines, crossing state and peak/nadir values.
 4. Press **Sync now** to copy the seats' frequencies and levels to the split nodes.
 
-Split passes appear in the server log as `Split pass: split 1 (id 1), seat 2, ...`.
+During a race, split times appear under each lap on the Run page, and in the server log
+as `Split pass record: Node 2, pilot ..., lap 1, split 1, time=...`. A split counts only
+after the seat's lap pass, in order, once per lap; split passes outside a race, on a seat
+with no pilot, or before the seat's first pass are ignored.
 
 ## Testing without hardware
 
