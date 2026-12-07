@@ -211,14 +211,11 @@ class SplitNodes:
                     elif split_port is None:
                         text = 'not configured'
                     elif split_port.opening:
-                        text = f'{split_port.port}: opening'
+                        text = 'opening'
                     elif split_port.intf is None:
-                        text = f'{split_port.port}: not open (no nodes answered)'
+                        text = 'not open (no nodes answered)'
                     else:
-                        nodes = ', '.join(f'{n.index + 1}:{n.frequency}/{n.current_rssi}'
-                                          for n in split_port.intf.nodes)
-                        text = (f"{split_port.port}: {'connected' if split_port.connected else 'LOST'}, "
-                                f'passes {split_port.passes}, seat:freq/rssi {nodes}')
+                        text = 'connected' if split_port.connected else 'connection lost'
                     self._rhapi.ui.update_field(PANEL, f'status{slot}', text)
             except Exception:
                 logger.exception('Split nodes status update failed')
