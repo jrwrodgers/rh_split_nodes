@@ -1,0 +1,9 @@
+/* The split graphs sit inside the panel's form list, whose rows are flex; let the node grid use the full row
+   so its cards size like the Sensor Tuning ones. */
+li.split-nodes-graphs {
+	display: block;
+}
+
+li.split-nodes-graphs .node-list {
+	width: 100%;
+}

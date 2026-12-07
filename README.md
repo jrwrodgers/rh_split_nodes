@@ -38,7 +38,9 @@ mklink /D "%USERPROFILE%\RH-data\plugins\rh_split_nodes" "<this repo>\custom_plu
 2. In **Settings > Split Nodes**, enter the Split 1 port (and Split 2 if used) and its
    split number. Changes apply without a restart; a port changed during a race is
    switched when the race ends.
-3. Check the status line: port connected, and each node's seat, frequency and RSSI.
+3. Check the status line (port connected, each node's seat, frequency and RSSI) and the
+   RSSI graphs below it, which work like the Sensor Tuning graphs: one card per split
+   node with its EnterAt/ExitAt lines, crossing state and peak/nadir values.
 4. Press **Sync now** to copy the seats' frequencies and levels to the split nodes.
 
 Split passes appear in the server log as `Split pass: split 1 (id 1), seat 2, ...`.
