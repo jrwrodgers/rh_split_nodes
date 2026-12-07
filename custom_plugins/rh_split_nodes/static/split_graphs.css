@@ -1,9 +1,21 @@
-/* The split graphs sit inside the panel's form list, whose rows are flex; let the node grid use the full row
-   so its cards size like the Sensor Tuning ones. */
-li.split-nodes-graphs {
+/* The split graphs sit inside the panel's form list, whose rows are flex ("ol.form > li"); make this row a block
+   so the node grid can span it. */
+ol.form > li.split-nodes-graphs {
 	display: block;
 }
 
-li.split-nodes-graphs .node-list {
-	width: 100%;
+/* Each split's graphs stay on one row, and every card has the same width in all split rows:
+   --split-cols (set by split_graphs.js) is the node count of the split with the most nodes. */
+ol.form > li.split-nodes-graphs .node-list {
+	/* full window width, as the Sensor Tuning panel's "full-width" content */
+	margin: 0 calc(50% - 50vw);
+	padding: 0 1em;
+	flex-wrap: nowrap;
+	justify-content: flex-start;
+}
+
+ol.form > li.split-nodes-graphs .node {
+	flex: 0 0 calc(100% / var(--split-cols, 1));
+	min-width: 0;
+	max-width: none;
 }

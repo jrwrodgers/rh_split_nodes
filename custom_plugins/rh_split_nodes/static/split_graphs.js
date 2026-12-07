@@ -112,6 +112,12 @@ $(document).ready(function () {
 				updateCard(cards[key], node);
 			});
 		});
+		var cols = Math.max(1, Math.max.apply(null, (msg.slots || []).map(function (slotData) {
+			return slotData.nodes.length;
+		}).concat([0])));
+		$('li.split-nodes-graphs .node-list').each(function () {
+			this.style.setProperty('--split-cols', cols);
+		});
 		(msg.all_slots || []).forEach(function (slot) {
 			if (!shown[slot]) {
 				removeSlot(slot);  // closed or not connected
