@@ -1,0 +1,13 @@
+{
+    "name": "Split Nodes (prototype)",
+    "author": "jrwrodgers",
+    "author_uri": "https://github.com/jrwrodgers",
+    "description": "Nodes on a second serial link that mirror the seats and record split passes (prototype: logs passes only)",
+    "info_uri": null,
+    "license": "MIT",
+    "license_uri": null,
+    "version": "0.0.1",
+    "required_rhapi_version": "1.13",
+    "update_uri": null,
+    "text_domain": null
+}
